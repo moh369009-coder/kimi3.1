@@ -1,0 +1,314 @@
+# PentAGI Enterprise Payload & Exploit System
+# Docker Compose Configuration
+
+version: '3.8'
+
+services:
+  # ============================================
+  # CORE SERVICES (from base PentAGI)
+  # ============================================
+
+  pentagi:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8080:8080"
+    environment:
+      - DATABASE_URL=postgresql://pentagi:pentagi@postgres:5432/pentagi
+      - NEO4J_URI=bolt://neo4j:7687
+      - NEO4J_USER=neo4j
+      - NEO4J_PASSWORD=pentagi
+      - REDIS_URL=redis:6379
+      - LLM_API_KEY=${LLM_API_KEY}
+      - ENTERPRISE_MODE=true
+      - PAYLOAD_GENERATION_ENABLED=true
+      - SANDBOX_ENABLED=true
+      - C2_INTEGRATION_ENABLED=true
+    volumes:
+      - ./payloads:/app/payloads
+      - ./results:/app/results
+    depends_on:
+      - postgres
+      - neo4j
+      - redis
+    networks:
+      - pentagi-network
+      - pentagi-sandbox-network
+    profiles:
+      - ""
+      - "enterprise"
+
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      - POSTGRES_USER=pentagi
+      - POSTGRES_PASSWORD=pentagi
+      - POSTGRES_DB=pentagi
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./backend/migrations:/docker-entrypoint-initdb.d
+    ports:
+      - "5432:5432"
+    networks:
+      - pentagi-network
+
+  neo4j:
+    image: neo4j:5-community
+    environment:
+      - NEO4J_AUTH=neo4j/pentagi
+      - NEO4J_PLUGINS=["apoc"]
+    volumes:
+      - neo4j-data:/data
+    ports:
+      - "7474:7474"
+      - "7687:7687"
+    networks:
+      - pentagi-network
+
+  redis:
+    image: redis:7-alpine
+    volumes:
+      - redis-data:/data
+    networks:
+      - pentagi-network
+
+  # ============================================
+  # ENTERPRISE: PAYLOAD SANDBOX
+  # ============================================
+
+  payload-sandbox:
+    build:
+      context: ./docker/sandbox
+      dockerfile: Dockerfile
+    privileged: true
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - sandbox-results:/app/results
+      - ./payloads:/app/payloads:ro
+    environment:
+      - SANDBOX_NETWORK_ISOLATION=true
+      - SANDBOX_MAX_CONCURRENT=3
+      - SANDBOX_TIMEOUT=300
+      - DATABASE_URL=postgresql://pentagi:pentagi@postgres:5432/pentagi
+    networks:
+      - pentagi-sandbox-network
+    profiles:
+      - "enterprise"
+    deploy:
+      resources:
+        limits:
+          cpus: '4'
+          memory: 8G
+
+  # ============================================
+  # ENTERPRISE: CROSS COMPILATION
+  # ============================================
+
+  cross-compiler:
+    build:
+      context: ./docker/compiler
+      dockerfile: Dockerfile
+    volumes:
+      - ./payloads:/payloads
+      - compiled-binaries:/output
+    environment:
+      - CGO_ENABLED=0
+    command: tail -f /dev/null
+    networks:
+      - pentagi-network
+    profiles:
+      - "enterprise"
+
+  # ============================================
+  # ENTERPRISE: C2 FRAMEWORKS
+  # ============================================
+
+  # Metasploit RPC
+  metasploit:
+    image: metasploitframework/metasploit-framework:latest
+    ports:
+      - "55553:55553"
+    environment:
+      - MSF_RPC_USER=${MSF_RPC_USER:-msf}
+      - MSF_RPC_PASS=${MSF_RPC_PASS:-secure_password}
+      - MSF_RPC_SSL=true
+    volumes:
+      - msf-data:/root/.msf4
+      - ./c2/metasploit:/msf-scripts
+    networks:
+      - pentagi-network
+      - pentagi-c2-network
+    profiles:
+      - "c2"
+      - "enterprise"
+    command: >
+      bash -c "
+        msfrpcd -P $$MSF_RPC_PASS -U $$MSF_RPC_USER -f -a 0.0.0.0 -p 55553
+      "
+
+  # Sliver C2 Server
+  sliver:
+    image: sliver:latest
+    build:
+      context: ./docker/sliver
+      dockerfile: Dockerfile
+    ports:
+      - "31337:31337"
+      - "8888:8888"
+    volumes:
+      - sliver-data:/root/.sliver
+    networks:
+      - pentagi-network
+      - pentagi-c2-network
+    profiles:
+      - "c2"
+      - "enterprise"
+    command: >
+      bash -c "
+        sliver-server daemon
+      "
+
+  # Custom HTTPS C2
+  c2-https:
+    build:
+      context: ./docker/c2-https
+      dockerfile: Dockerfile
+    ports:
+      - "8443:8443"
+    environment:
+      - C2_HOST=0.0.0.0
+      - C2_PORT=8443
+      - C2_SSL_CERT=/certs/server.crt
+      - C2_SSL_KEY=/certs/server.key
+    volumes:
+      - c2-certs:/certs
+      - c2-logs:/logs
+    networks:
+      - pentagi-network
+      - pentagi-c2-network
+    profiles:
+      - "c2"
+      - "enterprise"
+
+  # ============================================
+  # ENTERPRISE: WEBHOOK CATCHER
+  # ============================================
+
+  webhook-catcher:
+    build:
+      context: ./docker/webhook
+      dockerfile: Dockerfile
+    ports:
+      - "9000:9000"
+    environment:
+      - WEBHOOK_PORT=9000
+      - DATABASE_URL=postgresql://pentagi:pentagi@postgres:5432/pentagi
+    volumes:
+      - webhook-logs:/logs
+    networks:
+      - pentagi-network
+    profiles:
+      - "enterprise"
+
+  # ============================================
+  # ENTERPRISE: PAYLOAD SIGNING
+  # ============================================
+
+  signing-service:
+    build:
+      context: ./docker/signing
+      dockerfile: Dockerfile
+    environment:
+      - SIGNING_KEY_PATH=/keys/signing.key
+      - CERT_PATH=/certs/signing.crt
+    volumes:
+      - signing-keys:/keys
+      - signing-certs:/certs
+    networks:
+      - pentagi-network
+    profiles:
+      - "enterprise"
+
+  # ============================================
+  # MONITORING & LOGGING
+  # ============================================
+
+  prometheus:
+    image: prom/prometheus:latest
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus-data:/prometheus
+    networks:
+      - pentagi-network
+    profiles:
+      - "monitoring"
+
+  grafana:
+    image: grafana/grafana:latest
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./monitoring/grafana/dashboards:/etc/grafana/provisioning/dashboards
+    networks:
+      - pentagi-network
+    profiles:
+      - "monitoring"
+
+  # ============================================
+  # SECURITY: FAIL2BAN
+  # ============================================
+
+  fail2ban:
+    image: crazymax/fail2ban:latest
+    volumes:
+      - ./security/fail2ban:/data
+      - /var/log:/var/log:ro
+    network_mode: host
+    privileged: true
+    profiles:
+      - "security"
+
+# ============================================
+# NETWORKS
+# ============================================
+
+networks:
+  pentagi-network:
+    driver: bridge
+
+  pentagi-sandbox-network:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16
+
+  pentagi-c2-network:
+    driver: bridge
+    internal: false
+
+# ============================================
+# VOLUMES
+# ============================================
+
+volumes:
+  postgres-data:
+  neo4j-data:
+  redis-data:
+  sandbox-results:
+  compiled-binaries:
+  msf-data:
+  sliver-data:
+  c2-certs:
+  c2-logs:
+  webhook-logs:
+  signing-keys:
+  signing-certs:
+  prometheus-data:
+  grafana-data:

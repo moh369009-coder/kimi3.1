@@ -1,0 +1,61 @@
+version: '3.8'
+
+services:
+  pentagi:
+    image: vxcontrol/pentagi:latest
+    env_file:
+      - .env
+    volumes:
+      # Mount custom frontend build
+      - ./frontend/dist:/opt/pentagi/fe:ro
+      # Mount payload system packages
+      - ./backend/pkg/payloads:/opt/pentagi/pkg/payloads:ro
+      - ./backend/pkg/obfuscator:/opt/pentagi/pkg/obfuscator:ro
+      - ./backend/pkg/compiler:/opt/pentagi/pkg/compiler:ro
+      - ./backend/pkg/validator:/opt/pentagi/pkg/validator:ro
+      - ./backend/pkg/c2:/opt/pentagi/pkg/c2:ro
+      - ./backend/pkg/governance:/opt/pentagi/pkg/governance:ro
+      - ./backend/pkg/agent:/opt/pentagi/pkg/agent:ro
+      # Data persistence
+      - ./data/payloads:/opt/pentagi/data/payloads
+      - ./data/sandbox:/opt/pentagi/data/sandbox
+    environment:
+      - PAYLOAD_GENERATION_ENABLED=true
+      - PAYLOAD_AI_GENERATION_ENABLED=true
+      - OBFUSCATION_ENABLED=true
+      - SANDBOX_ENABLED=true
+      - C2_INTEGRATION_ENABLED=true
+      - SAFETY_CONTROLLER_ENABLED=true
+      - AUDIT_LOGGING_ENABLED=true
+    depends_on:
+      - db
+    networks:
+      - pentagi-network
+
+  db:
+    image: pgvector/pgvector:pg15
+    environment:
+      POSTGRES_USER: pentagi
+      POSTGRES_PASSWORD: pentagi
+      POSTGRES_DB: pentagidb
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+      - ./database/migrations:/docker-entrypoint-initdb.d
+    networks:
+      - pentagi-network
+
+  # Optional: Sandbox environment for payload testing
+  sandbox:
+    image: alpine:latest
+    container_name: pentagi-sandbox
+    command: ["tail", "-f", "/dev/null"]
+    volumes:
+      - ./data/sandbox:/sandbox
+    networks:
+      - pentagi-network
+    profiles:
+      - sandbox
+
+networks:
+  pentagi-network:
+    driver: bridge

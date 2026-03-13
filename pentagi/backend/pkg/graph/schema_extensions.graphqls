@@ -1,0 +1,479 @@
+# ============================================
+# PAYLOAD GENERATION & EXPLOIT SYSTEM SCHEMA
+# ============================================
+
+# Extend existing Query type
+extend type Query {
+  # Payload queries
+  payloads(flowId: ID, vulnerabilityId: String, payloadType: PayloadType): [Payload!]!
+  payload(id: ID!): Payload
+  payloadTemplates(type: PayloadType, language: String, active: Boolean): [PayloadTemplate!]!
+  payloadStatistics: [PayloadStatistics!]!
+  
+  # C2 queries
+  c2Listeners: [C2Listener!]!
+  c2Listener(id: ID!): C2Listener
+  c2Implants(listenerId: ID): [C2Implant!]!
+  c2Implant(id: ID!): C2Implant
+  
+  # Sandbox queries
+  sandboxTests(payloadId: ID!): [SandboxTest!]!
+  sandboxTest(id: ID!): SandboxTest
+  sandboxProfiles: [String!]!
+  
+  # Audit queries
+  auditLogs(limit: Int, offset: Int, action: String, userId: ID): [PayloadAuditLog!]!
+  auditSummary(startDate: Time, endDate: Time): [AuditSummary!]!
+}
+
+# Extend existing Mutation type
+extend type Mutation {
+  # Payload generation mutations
+  generatePayload(input: PayloadInput!): Payload!
+  generatePayloadBatch(inputs: [PayloadInput!]!): [Payload!]!
+  obfuscatePayload(id: ID!, level: ObfuscationLevel!, evasionTags: [EvasionTag!]): Payload!
+  compilePayload(id: ID!, options: CompileOptions): Payload!
+  deletePayload(id: ID!): Boolean!
+  
+  # Payload testing mutations
+  testPayload(id: ID!, profile: String!, edrType: String): SandboxTest!
+  cancelTest(id: ID!): Boolean!
+  
+  # C2 mutations
+  createC2Listener(input: C2ListenerInput!): C2Listener!
+  startC2Listener(id: ID!): C2Listener!
+  stopC2Listener(id: ID!): C2Listener!
+  deleteC2Listener(id: ID!): Boolean!
+  generateImplant(payloadId: ID!): C2Implant!
+  killImplantSession(id: ID!): Boolean!
+  
+  # Template mutations
+  createPayloadTemplate(input: PayloadTemplateInput!): PayloadTemplate!
+  updatePayloadTemplate(id: ID!, input: PayloadTemplateInput!): PayloadTemplate!
+  deletePayloadTemplate(id: ID!): Boolean!
+}
+
+# ============================================
+# ENUMS
+# ============================================
+
+enum PayloadType {
+  REVERSE_SHELL
+  BIND_SHELL
+  C2_IMPLANT
+  MEMORY_INJECTION
+  PRIVILEGE_ESCALATION
+  WEB_SHELL
+  CMD_EXECUTION
+  WORM
+}
+
+enum ObfuscationLevel {
+  NONE
+  BASIC
+  MEDIUM
+  ADVANCED
+}
+
+enum PayloadStatus {
+  PENDING
+  GENERATING
+  GENERATED
+  OBFUSCATING
+  COMPILING
+  READY
+  TESTING
+  TESTED
+  FAILED
+  BLOCKED
+}
+
+enum RiskLevel {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum C2Framework {
+  METASPLOIT
+  SLIVER
+  COBALT_STRIKE
+  CUSTOM
+}
+
+enum EvasionTag {
+  AMSI_BYPASS
+  ETW_BYPASS
+  SLEEP_OBFUSCATION
+  SANDBOX_EVASION
+  AMSI_PATCHING
+  ETW_PATCHING
+  UNHOOKING
+  DIRECT_SYSCALLS
+}
+
+enum Protocol {
+  TCP
+  UDP
+  HTTPS
+  DNS
+  SMB
+  ICMP
+}
+
+# ============================================
+# INPUT TYPES
+# ============================================
+
+input PayloadInput {
+  vulnerabilityId: String!
+  targetId: String!
+  payloadType: PayloadType!
+  language: String
+  obfuscationLevel: ObfuscationLevel!
+  listenerHost: String!
+  listenerPort: Int!
+  protocol: Protocol
+  c2Framework: C2Framework
+  evasionRequirements: [EvasionTag!]
+  needsBinary: Boolean
+  metadata: PayloadMetadataInput
+  justification: String!
+  enableAI: Boolean
+  aiPrompt: String
+  maxGenerationAttempts: Int
+}
+
+input PayloadMetadataInput {
+  sleepTime: Int
+  jitter: Int
+  userAgent: String
+  headers: Map
+  proxyUrl: String
+  killDate: Time
+  maxRetries: Int
+  retryInterval: Int
+  customConfig: Map
+}
+
+input CompileOptions {
+  strip: Boolean
+  upxPack: Boolean
+  static: Boolean
+  cgoEnabled: Boolean
+  ldFlags: [String!]
+  gcFlags: [String!]
+  tags: [String!]
+}
+
+input C2ListenerInput {
+  name: String!
+  framework: C2Framework!
+  type: String
+  host: String!
+  port: Int!
+  sslCert: String
+  sslKey: String
+  userAgent: String
+  headers: Map
+  uris: [String!]
+  customConfig: Map
+}
+
+input PayloadTemplateInput {
+  name: String!
+  description: String
+  payloadType: PayloadType!
+  language: String!
+  templateCode: String!
+  variables: [String!]
+  supportedOs: [String!]
+  supportedArch: [String!]
+  supportsEvasion: Boolean
+  evasionTechniques: [String!]
+  tags: [String!]
+  isActive: Boolean
+}
+
+# ============================================
+# TYPES
+# ============================================
+
+type Payload {
+  id: ID!
+  flowId: ID
+  subtaskId: ID
+  createdBy: User
+  createdAt: Time!
+  updatedAt: Time!
+  generatedAt: Time
+  testedAt: Time
+  
+  # Vulnerability context
+  vulnerabilityId: String!
+  cveScore: Float
+  vulnerabilityDescription: String
+  
+  # Classification
+  payloadType: PayloadType!
+  status: PayloadStatus!
+  riskLevel: RiskLevel!
+  
+  # Technical specifications
+  language: String!
+  code: String!
+  obfuscatedCode: String
+  compiledPath: String
+  obfuscationLevel: ObfuscationLevel!
+  
+  # Target information
+  targetOs: String!
+  targetArch: String!
+  targetIp: String
+  targetHostname: String
+  
+  # Evasion
+  evasionTags: [EvasionTag!]!
+  edrType: String
+  
+  # Listener configuration
+  listenerHost: String!
+  listenerPort: Int!
+  protocol: Protocol!
+  
+  # C2 integration
+  c2Framework: C2Framework
+  c2ListenerId: String
+  implantId: String
+  
+  # Testing
+  successRate: Float!
+  tested: Boolean!
+  testResults: TestResults
+  detectionRate: Float!
+  
+  # Metadata
+  metadata: PayloadMetadata
+  
+  # Computed fields
+  downloadUrl: String
+  isReady: Boolean!
+  size: Int
+}
+
+type TestResults {
+  success: Boolean!
+  message: String
+  executionTime: Int
+  detectedByEdr: Boolean!
+  edrName: String
+  networkLogs: [NetworkLog!]!
+  screenshotUrl: String
+  sandboxId: String
+  timestamp: Time
+}
+
+type NetworkLog {
+  protocol: String!
+  localAddr: String!
+  remoteAddr: String!
+  status: String!
+  timestamp: Time!
+}
+
+type PayloadMetadata {
+  sleepTime: Int
+  jitter: Int
+  userAgent: String
+  headers: Map
+  proxyUrl: String
+  killDate: Time
+  maxRetries: Int
+  retryInterval: Int
+  customConfig: Map
+}
+
+type PayloadTemplate {
+  id: ID!
+  name: String!
+  description: String
+  payloadType: PayloadType!
+  language: String!
+  templateCode: String!
+  variables: [String!]!
+  supportedOs: [String!]!
+  supportedArch: [String!]!
+  supportsEvasion: Boolean!
+  evasionTechniques: [String!]!
+  author: String
+  version: String!
+  tags: [String!]!
+  isBuiltin: Boolean!
+  isActive: Boolean!
+  createdAt: Time!
+  updatedAt: Time!
+}
+
+type C2Listener {
+  id: ID!
+  name: String!
+  framework: C2Framework!
+  listenerType: String!
+  host: String!
+  port: Int!
+  externalId: String
+  status: String!
+  payloadCount: Int!
+  config: Map
+  sslCertPath: String
+  sslKeyPath: String
+  createdAt: Time!
+  updatedAt: Time!
+  startedAt: Time
+  
+  # Computed fields
+  isRunning: Boolean!
+  stagerCode: String
+}
+
+type C2Implant {
+  id: ID!
+  payloadId: ID
+  listenerId: ID
+  implantUuid: String
+  sessionId: String
+  targetIp: String
+  targetHostname: String
+  targetOs: String
+  targetArch: String
+  targetUser: String
+  targetPrivilege: String
+  status: String!
+  lastSeen: Time
+  checkinInterval: Int!
+  jitterPercent: Int!
+  metadata: Map
+  createdAt: Time!
+  connectedAt: Time
+  disconnectedAt: Time
+  
+  # Computed fields
+  isActive: Boolean!
+  uptime: Int
+}
+
+type SandboxTest {
+  id: ID!
+  payloadId: String!
+  sandboxProfile: String!
+  edrType: String
+  status: String!
+  executed: Boolean!
+  executionSuccess: Boolean!
+  executionTimeMs: Int!
+  detectedByEdr: Boolean!
+  detectionDetails: Map
+  networkConnections: Map
+  dnsQueries: Map
+  fileCreations: Map
+  fileModifications: Map
+  processSpawns: Map
+  callbackReceived: Boolean!
+  callbackTime: Time
+  screenshotPath: String
+  pcapPath: String
+  logPath: String
+  stdout: String
+  stderr: String
+  summary: String
+  recommendations: [String!]!
+  createdAt: Time!
+  startedAt: Time
+  completedAt: Time
+}
+
+type PayloadAuditLog {
+  id: ID!
+  userId: ID
+  username: String
+  action: String!
+  payloadId: ID
+  listenerId: ID
+  objectType: String
+  ipAddress: String
+  userAgent: String
+  justification: String!
+  riskLevel: RiskLevel
+  requiresApproval: Boolean!
+  approvedBy: ID
+  approvedAt: Time
+  approvalNotes: String
+  success: Boolean!
+  errorMessage: String
+  details: Map
+  timestamp: Time!
+}
+
+type PayloadStatistics {
+  payloadType: PayloadType!
+  language: String!
+  targetOs: String!
+  obfuscationLevel: ObfuscationLevel!
+  totalCount: Int!
+  avgSuccessRate: Float!
+  testedCount: Int!
+  successfulCount: Int!
+}
+
+type AuditSummary {
+  date: Time!
+  action: String!
+  riskLevel: RiskLevel!
+  count: Int!
+  successCount: Int!
+}
+
+# ============================================
+# SUBSCRIPTIONS
+# ============================================
+
+extend type Subscription {
+  # Payload generation progress
+  payloadGenerationProgress(payloadId: ID!): GenerationProgress!
+  
+  # Sandbox test progress
+  sandboxTestProgress(testId: ID!): TestProgress!
+  
+  # C2 session updates
+  c2SessionUpdates(listenerId: ID): C2SessionUpdate!
+}
+
+type GenerationProgress {
+  payloadId: ID!
+  stage: String!
+  progress: Int!
+  message: String
+  error: String
+}
+
+type TestProgress {
+  testId: ID!
+  status: String!
+  stage: String!
+  message: String
+  logs: [String!]!
+}
+
+type C2SessionUpdate {
+  implantId: ID!
+  event: String!
+  session: C2Implant
+  timestamp: Time!
+}
+
+# ============================================
+# SCALARS
+# ============================================
+
+scalar Map
